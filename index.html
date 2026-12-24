@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Ao integrar o backend em outro domínio, adicione a URL em connect-src -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'">
+<meta name="color-scheme" content="dark">
+<title>Controle de Contas do Mês</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c2330;--line:#2b3445;--text:#e8edf5;--muted:#93a0b4;--accent:#5b8cff;--ok:#2fbf71;--warn:#f0b429;--bad:#f2555a}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.45;padding:16px}
+main{max-width:920px;margin:auto;display:grid;gap:16px}
+h1{font-size:1.4rem}
+header,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header{justify-content:space-between}
+button,input,select{font:inherit;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-height:42px}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.success{background:var(--ok);border-color:var(--ok);color:#06210f;font-weight:600}
+.danger{color:var(--bad)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.stat,.item,dialog{background:var(--card);border:1px solid var(--line);border-radius:14px}
+.stat{padding:14px}
+.stat span{color:var(--muted);font-size:.82rem}
+.stat strong{display:block;font-size:1.3rem;margin-top:4px;overflow-wrap:anywhere}
+.bar{height:8px;background:var(--card2);border-radius:9px;overflow:hidden}
+.bar div{height:100%;width:0;background:var(--ok);transition:width .4s}
+#busca{flex:1;min-width:180px}
+.filtro[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+ul{list-style:none;display:grid;gap:10px}
+.item{display:grid;grid-template-columns:1fr auto;gap:10px;padding:14px;border-left:5px solid var(--line)}
+.item.proxima,.item.hoje{border-left-color:var(--warn)}
+.item.vencida{border-left-color:var(--bad);background:#21181d}
+.item.paga{border-left-color:var(--ok)}
+.item.paga .nome{color:var(--muted);text-decoration:line-through}
+.item.flash{animation:flash .9s}
+@keyframes flash{30%{background:#173d29;transform:scale(1.01)}}
+.nome{font-weight:600;overflow-wrap:anywhere}
+.meta{color:var(--muted);font-size:.85rem}
+.valor{font-weight:700;font-size:1.1rem;text-align:right}
+.tag{display:inline-block;font-size:.75rem;border-radius:99px;padding:2px 9px;background:var(--card2);margin-top:6px}
+.proxima .tag,.hoje .tag{color:var(--warn)}.vencida .tag{color:var(--bad)}.paga .tag{color:var(--ok)}
+.acoes{grid-column:1/-1;justify-content:flex-end}
+.vazio{text-align:center;color:var(--muted);padding:32px}
+dialog{color:var(--text);margin:auto;width:min(440px,calc(100% - 24px));padding:20px}
+dialog::backdrop{background:#000a}
+dialog form{display:grid;gap:12px}
+label{display:grid;gap:4px;font-size:.88rem;color:var(--muted)}
+label.check{display:flex;align-items:center;gap:10px}
+label.check input{width:20px;min-height:20px;accent-color:var(--accent)}
+.erro{color:var(--bad);font-size:.88rem}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 16px;width:max-content;max-width:calc(100% - 24px)}
+#toast:empty{display:none}
+@media(max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}body{padding:12px}.acoes button{flex:1}.acoes button:first-child{flex-basis:100%}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Controle de Contas do Mês</h1>
+    <button class="primary" id="btnNova">+ Nova conta</button>
+  </header>
+
+  <div class="row">
+    <button id="btnAnt" aria-label="Mês anterior">‹</button>
+    <input type="month" id="mes" aria-label="Mês de referência">
+    <button id="btnProx" aria-label="Próximo mês">›</button>
+    <button id="btnCopiar">Copiar contas fixas para o próximo mês</button>
+  </div>
+
+  <section class="stats" aria-live="polite">
+    <div class="stat"><span>Total do mês</span><strong id="sTotal"></strong></div>
+    <div class="stat"><span>Já pago</span><strong id="sPago" style="color:var(--ok)"></strong></div>
+    <div class="stat"><span>Falta pagar</span><strong id="sFalta" style="color:var(--warn)"></strong></div>
+    <div class="stat"><span>Concluído (em valor)</span><strong id="sPct"></strong></div>
+  </section>
+  <div class="bar"><div id="barra"></div></div>
+
+  <div class="row">
+    <button class="filtro" data-f="todas" aria-pressed="true">Todas</button>
+    <button class="filtro" data-f="pendentes" aria-pressed="false">Pendentes</button>
+    <button class="filtro" data-f="pagas" aria-pressed="false">Pagas</button>
+    <input type="search" id="busca" placeholder="Buscar por nome" aria-label="Buscar por nome">
+  </div>
+
+  <ul id="lista"></ul>
+
+  <div class="row">
+    <button id="btnExportar">Exportar JSON</button>
+    <button id="btnImportar">Importar JSON</button>
+    <input type="file" id="arquivo" accept=".json,application/json" hidden>
+  </div>
+</main>
+
+<dialog id="dlgConta">
+  <form id="form" novalidate>
+    <h2 id="dlgTitulo"></h2>
+    <label>Nome<input name="nome" maxlength="80" placeholder="Ex.: Energia" autocomplete="off"></label>
+    <label>Valor (R$)<input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+    <label>Dia de vencimento (1–31)<input name="dia" type="number" min="1" max="31"></label>
+    <label>Categoria<select name="categoria"></select></label>
+    <label class="check"><input type="checkbox" name="fixa"> Conta fixa (recorrente)</label>
+    <p class="erro" id="erro" role="alert"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button type="button" id="btnCancelar">Cancelar</button>
+      <button type="submit" class="primary">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgConfirma">
+  <form method="dialog">
+    <p id="pergunta"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button value="nao">Cancelar</button>
+      <button value="sim" class="primary">Confirmar</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status"></div>
+
+<script>
+'use strict';
+
+const CATEGORIAS = ['Moradia', 'Serviços', 'Cartão', 'Outros'];
+
+/* ===================== DOMÍNIO ===================== */
+const Dominio = {
+  mesValido: m => typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m),
+
+  somarMes(mes, n) {
+    const [a, m] = mes.split('-').map(Number);
+    const d = new Date(a, m - 1 + n, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  },
+
+  // Dia 31 em fevereiro vira o último dia do mês, sem alterar o dia cadastrado
+  vencimento(mes, dia) {
+    const [a, m] = mes.split('-').map(Number);
+    return new Date(a, m - 1, Math.min(dia, new Date(a, m, 0).getDate()));
+  },
+
+  // Valida e normaliza os campos editáveis (o backend deve repetir estas regras)
+  validar(c) {
+    const nome = String(c.nome ?? '').trim();
+    if (!nome || nome.length > 80) throw new Error('Informe um nome com até 80 caracteres.');
+    if (!Number.isSafeInteger(c.valorCentavos) || c.valorCentavos <= 0 || c.valorCentavos > 1e11)
+      throw new Error('Informe um valor válido, maior que zero.');
+    if (!Number.isInteger(c.dia) || c.dia < 1 || c.dia > 31)
+      throw new Error('O dia de vencimento deve ser de 1 a 31.');
+    if (!CATEGORIAS.includes(c.categoria)) throw new Error('Categoria inválida.');
+    return { nome, valorCentavos: c.valorCentavos, dia: c.dia, categoria: c.categoria, fixa: c.fixa === true };
+  }
+};
+
+/* ===================== DADOS =====================
+   Única parte que conhece o localStorage. Para usar uma API REST,
+   crie outro objeto com os mesmos métodos usando fetch() e troque
+   a linha "const storageService = ...". A interface não muda.
+================================================== */
+const localStorageService = (() => {
+  const CHAVE = 'controleContas:v1';
+  let memoria = null; // usado só se o navegador bloquear o localStorage
+  let persistente = true;
+  try { localStorage.getItem(CHAVE); } catch { persistente = false; }
+
+  const novoId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
+  function ler() {
+    const bruto = persistente ? localStorage.getItem(CHAVE) : memoria;
+    if (!bruto) return [];
+    const dados = JSON.parse(bruto); // se estiver corrompido, falha sem sobrescrever
+    if (!Array.isArray(dados)) throw new Error('Dados salvos em formato inesperado.');
+    return dados;
+  }
+  function gravar(contas) {
+    const bruto = JSON.stringify(contas);
+    if (persistente) localStorage.setItem(CHAVE, bruto); else memoria = bruto;
+  }
+  function indice(contas, id) {
+    const i = contas.findIndex(c => c.id === id);
+    if (i < 0) throw new Error('Conta não encontrada.');
+    return i;
+  }
+  const chaveNatural = c => JSON.stringify([c.nome.toLocaleLowerCase('pt-BR'), c.categoria, c.dia]);
+
+  return {
+    CHAVE,
+    get persistente() { return persistente; },
+
+    async listar(mes) {
+      return ler().filter(c => c.mes === mes);
+    },
+
+    async criar(dados) {
+      if (!Dominio.mesValido(dados.mes)) throw new Error('Mês inválido.');
+      const contas = ler();
+      const conta = {
+        id: novoId(), serieId: novoId(), mes: dados.mes,
+        ...Dominio.validar(dados), pago: false, pagoEm: null
+      };
+      contas.push(conta);
+      gravar(contas);
+      return conta;
+    },
+
+    async atualizar(id, mudancas) {
+      const contas = ler();
+      const i = indice(contas, id);
+      const nova = { ...contas[i], ...mudancas };
+      Object.assign(nova, Dominio.validar(nova));
+      if ('pago' in mudancas) nova.pagoEm = nova.pago ? new Date().toISOString() : null;
+      contas[i] = nova;
+      gravar(contas);
+      return nova;
+    },
+
+    async remover(id) {
+      const contas = ler();
+      contas.splice(indice(contas, id), 1);
+      gravar(contas);
+    },
+
+    async copiarFixas(mesOrigem, mesDestino) {
+      const contas = ler();
+      const destino = contas.filter(c => c.mes === mesDestino);
+      const series = new Set(destino.map(c => c.serieId));
+      const fixas = contas.filter(c => c.mes === mesOrigem && c.fixa);
+      // Contas já cadastradas à mão no destino (mesmo nome, categoria e dia) também contam
+      const origemSeries = new Set(fixas.map(c => c.serieId));
+      const manuais = destino.filter(c => !origemSeries.has(c.serieId)).map(chaveNatural);
+      let copiadas = 0, ignoradas = 0;
+      for (const c of fixas) {
+        if (series.has(c.serieId)) { ignoradas++; continue; }
+        const m = manuais.indexOf(chaveNatural(c));
+        if (m >= 0) { manuais.splice(m, 1); ignoradas++; continue; }
+        contas.push({ ...c, id: novoId(), mes: mesDestino, pago: false, pagoEm: null });
+        copiadas++;
+      }
+      if (copiadas) gravar(contas);
+      return { copiadas, ignoradas };
+    },
+
+    async exportar() {
+      return { app: 'controle-contas', versao: 1, exportadoEm: new Date().toISOString(), contas: ler() };
+    },
+
+    // Substitui tudo. Valida o arquivo inteiro antes de gravar qualquer coisa.
+    async importar(backup) {
+      if (backup?.app !== 'controle-contas' || !Array.isArray(backup.contas))
+        throw new Error('Este arquivo não é um backup do Controle de Contas.');
+      const ids = new Set(), series = new Set();
+      const contas = backup.contas.map((c, n) => {
+        const falha = msg => { throw new Error(`Item ${n + 1} do backup: ${msg}`); };
+        if (!c || typeof c.id !== 'string' || !c.id || typeof c.serieId !== 'string' || !c.serieId) falha('sem identificador.');
+        if (!Dominio.mesValido(c.mes)) falha('mês inválido.');
+        const chave = JSON.stringify([c.serieId, c.mes]);
+        if (ids.has(c.id) || series.has(chave)) falha('registro duplicado.');
+        ids.add(c.id); series.add(chave);
+        let campos;
+        try { campos = Dominio.validar(c); } catch (e) { falha(e.message); }
+        const pago = c.pago === true;
+        const pagoEm = pago && !Number.isNaN(Date.parse(c.pagoEm)) ? c.pagoEm : null;
+        return { id: c.id, serieId: c.serieId, mes: c.mes, ...campos, pago, pagoEm };
+      });
+      gravar(contas);
+      return contas.length;
+    }
+  };
+})();
+
+const storageService = localStorageService;
+
+/* ===================== INTERFACE ===================== */
+const $ = s => document.querySelector(s);
+const brl = centavos => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const hoje = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+
+const estado = { mes: mesAtual(), filtro: 'todas', busca: '', contas: [], editando: null, flash: null, pedido: 0 };
+
+// Aceita "1.234,56", "1234,56", "1234.56" e "R$ 50"
+function paraCentavos(texto) {
+  let t = String(texto).replace(/R\$|\s/g, '');
+  if (t.includes(',')) {
+    if (!/^(\d+|\d{1,3}(\.\d{3})+),\d{1,2}$/.test(t)) return NaN;
+    t = t.replace(/\./g, '').replace(',', '.');
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(t)) {
+    t = t.replace(/\./g, '');
+  } else if (!/^\d+(\.\d{1,2})?$/.test(t)) return NaN;
+  return Math.round(Number(t) * 100);
+}
+
+// textContent sempre: nomes nunca são interpretados como HTML (anti-XSS)
+function el(tag, classe, texto) {
+  const e = document.createElement(tag);
+  if (classe) e.className = classe;
+  if (texto !== undefined) e.textContent = texto;
+  return e;
+}
+
+function situacao(c) {
+  if (c.pago) return ['paga', c.pagoEm ? `✓ Paga em ${new Date(c.pagoEm).toLocaleDateString('pt-BR')}` : '✓ Paga'];
+  const dias = Math.round((Dominio.vencimento(c.mes, c.dia) - hoje()) / 86400000);
+  if (dias < 0) return ['vencida', `Vencida há ${-dias} dia${dias < -1 ? 's' : ''}`];
+  if (dias === 0) return ['hoje', 'Vence hoje'];
+  if (dias <= 5) return ['proxima', `Vence em ${dias} dia${dias > 1 ? 's' : ''}`];
+  return ['pendente', 'Pendente'];
+}
+
+let timerToast;
+function avisar(msg) {
+  $('#toast').textContent = msg;
+  clearTimeout(timerToast);
+  timerToast = setTimeout(() => $('#toast').textContent = '', 4000);
+}
+
+async function executar(fn) {
+  try { await fn(); } catch (e) { console.error(e); avisar(e.message || 'Algo deu errado.'); }
+}
+
+function confirmar(pergunta) {
+  const d = $('#dlgConfirma');
+  $('#pergunta').textContent = pergunta;
+  d.returnValue = 'nao';
+  d.showModal();
+  return new Promise(ok => d.addEventListener('close', () => ok(d.returnValue === 'sim'), { once: true }));
+}
+
+async function carregar() {
+  const pedido = ++estado.pedido;
+  const contas = await storageService.listar(estado.mes);
+  if (pedido !== estado.pedido) return; // o usuário já trocou de mês
+  estado.contas = contas;
+  render();
+}
+
+function render() {
+  const total = estado.contas.reduce((s, c) => s + c.valorCentavos, 0);
+  const pago = estado.contas.reduce((s, c) => s + (c.pago ? c.valorCentavos : 0), 0);
+  const pct = total ? Math.floor(pago / total * 100) : 0;
+  $('#sTotal').textContent = brl(total);
+  $('#sPago').textContent = brl(pago);
+  $('#sFalta').textContent = brl(total - pago);
+  $('#sPct').textContent = pct + '%';
+  $('#barra').style.width = pct + '%';
+
+  const normalizar = s => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  const busca = normalizar(estado.busca.trim());
+  const visiveis = estado.contas
+    .filter(c => estado.filtro === 'todas' || (estado.filtro === 'pagas') === c.pago)
+    .filter(c => normalizar(c.nome).includes(busca))
+    .sort((a, b) => a.pago - b.pago || a.dia - b.dia || a.nome.localeCompare(b.nome, 'pt-BR'));
+
+  const lista = $('#lista');
+  lista.replaceChildren(...visiveis.map(item));
+  if (!visiveis.length) lista.append(el('li', 'vazio', estado.contas.length
+    ? 'Nenhuma conta corresponde ao filtro.'
+    : 'Nenhuma conta neste mês. Toque em "+ Nova conta" para começar.'));
+  estado.flash = null;
+}
+
+function item(c) {
+  const [classe, rotulo] = situacao(c);
+  const li = el('li', `item ${classe}${estado.flash === c.id ? ' flash' : ''}`);
+  const info = el('div');
+  const venc = Dominio.vencimento(c.mes, c.dia).toLocaleDateString('pt-BR');
+  info.append(el('div', 'nome', c.nome),
+    el('div', 'meta', `${c.categoria} · ${venc}${c.fixa ? ' · Fixa' : ''}`),
+    el('span', 'tag', rotulo));
+  const acoes = el('div', 'row acoes');
+  for (const [acao, texto, cls] of [
+    ['pagar', c.pago ? 'Desfazer' : 'Marcar como pago', c.pago ? '' : 'success'],
+    ['editar', 'Editar', ''], ['excluir', 'Excluir', 'danger']]) {
+    const b = el('button', cls, texto);
+    b.dataset.acao = acao; b.dataset.id = c.id;
+    b.setAttribute('aria-label', `${texto}: ${c.nome}`);
+    acoes.append(b);
+  }
+  li.append(info, el('div', 'valor', brl(c.valorCentavos)), acoes);
+  return li;
+}
+
+function abrirForm(conta) {
+  estado.editando = conta?.id ?? null;
+  const f = $('#form');
+  f.reset();
+  $('#erro').textContent = '';
+  $('#dlgTitulo').textContent = conta ? 'Editar conta' : 'Nova conta';
+  if (conta) {
+    f.elements.nome.value = conta.nome;
+    f.elements.valor.value = (conta.valorCentavos / 100).toFixed(2).replace('.', ',');
+    f.elements.dia.value = conta.dia;
+    f.elements.categoria.value = conta.categoria;
+    f.elements.fixa.checked = conta.fixa;
+  }
+  $('#dlgConta').showModal();
+}
+
+function irPara(mes) {
+  if (!Dominio.mesValido(mes)) { $('#mes').value = estado.mes; return; }
+  estado.mes = $('#mes').value = mes;
+  executar(carregar);
+}
+
+/* ===================== EVENTOS ===================== */
+$('#form').elements.categoria.append(...CATEGORIAS.map(c => el('option', '', c)));
+
+$('#btnNova').onclick = () => abrirForm();
+$('#btnCancelar').onclick = () => $('#dlgConta').close();
+$('#mes').onchange = e => irPara(e.target.value);
+$('#btnAnt').onclick = () => irPara(Dominio.somarMes(estado.mes, -1));
+$('#btnProx').onclick = () => irPara(Dominio.somarMes(estado.mes, 1));
+$('#busca').oninput = e => { estado.busca = e.target.value; render(); };
+
+document.querySelectorAll('.filtro').forEach(b => b.onclick = () => {
+  estado.filtro = b.dataset.f;
+  document.querySelectorAll('.filtro').forEach(x => x.setAttribute('aria-pressed', x === b));
+  render();
+});
+
+$('#form').onsubmit = e => {
+  e.preventDefault();
+  const f = e.target.elements;
+  const botao = e.submitter;
+  if (botao?.disabled) return;
+  const dados = {
+    nome: f.nome.value, valorCentavos: paraCentavos(f.valor.value),
+    dia: Number(f.dia.value), categoria: f.categoria.value, fixa: f.fixa.checked
+  };
+  if (botao) botao.disabled = true;
+  (async () => {
+    try {
+      if (estado.editando) await storageService.atualizar(estado.editando, dados);
+      else await storageService.criar({ ...dados, mes: estado.mes });
+      $('#dlgConta').close();
+      await carregar();
+      avisar('Conta salva.');
+    } catch (err) {
+      $('#erro').textContent = err.message;
+    } finally {
+      if (botao) botao.disabled = false;
+    }
+  })();
+};
+
+$('#lista').onclick = e => {
+  const b = e.target.closest('button[data-acao]');
+  if (!b) return;
+  const conta = estado.contas.find(c => c.id === b.dataset.id);
+  if (!conta) return;
+  if (b.dataset.acao === 'editar') return abrirForm(conta);
+  executar(async () => {
+    if (b.dataset.acao === 'excluir') {
+      if (!await confirmar(`Excluir "${conta.nome}" deste mês?`)) return;
+      await storageService.remover(conta.id);
+      avisar('Conta excluída.');
+    } else {
+      b.disabled = true;
+      await storageService.atualizar(conta.id, { pago: !conta.pago });
+      estado.flash = conta.id;
+      avisar(conta.pago ? 'Pagamento desfeito.' : 'Pagamento confirmado ✓');
+    }
+    await carregar();
+  });
+};
+
+$('#btnCopiar').onclick = e => executar(async () => {
+  const botao = e.target;
+  const origem = estado.mes, destino = Dominio.somarMes(origem, 1);
+  botao.disabled = true;
+  try {
+    const { copiadas, ignoradas } = await storageService.copiarFixas(origem, destino);
+    if (!copiadas && !ignoradas) return avisar('Não há contas fixas neste mês.');
+    irPara(destino);
+    avisar(`${copiadas} copiada(s), ${ignoradas} já existente(s).`);
+  } finally { botao.disabled = false; }
+});
+
+$('#btnExportar').onclick = () => executar(async () => {
+  const backup = await storageService.exportar();
+  const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+  const a = el('a');
+  a.href = url;
+  a.download = `contas-backup-${mesAtual()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+$('#btnImportar').onclick = () => $('#arquivo').click();
+$('#arquivo').onchange = e => executar(async () => {
+  const arquivo = e.target.files[0];
+  e.target.value = '';
+  if (!arquivo) return;
+  if (arquivo.size > 5e6) throw new Error('Arquivo grande demais (máximo de 5 MB).');
+  let backup;
+  try { backup = JSON.parse(await arquivo.text()); } catch { throw new Error('O arquivo não é um JSON válido.'); }
+  if (!await confirmar('Importar substitui TODAS as contas salvas, de todos os meses. Continuar?')) return;
+  const n = await storageService.importar(backup);
+  await carregar();
+  avisar(`${n} registro(s) importado(s).`);
+});
+
+// Mantém outra aba aberta e a virada do dia atualizadas
+addEventListener('storage', e => { if (e.key === storageService.CHAVE) executar(carregar); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) executar(carregar); });
+
+irPara(estado.mes);
+if (!storageService.persistente) avisar('Armazenamento bloqueado: os dados serão perdidos ao fechar.');
+</script>
+</body>
+</html>
