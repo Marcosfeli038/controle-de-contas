@@ -4,8 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Ao integrar o backend em outro domínio, adicione a URL em connect-src -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0d1117">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
 <title>Controle de Contas do Mês</title>
 <style>
 :root{--bg:#0d1117;--card:#161b22;--card2:#1c2330;--line:#2b3445;--text:#e8edf5;--muted:#93a0b4;--accent:#5b8cff;--ok:#2fbf71;--warn:#f0b429;--bad:#f2555a}
@@ -94,6 +97,7 @@ label.check input{width:20px;min-height:20px;accent-color:var(--accent)}
   <div class="row">
     <button id="btnExportar">Exportar JSON</button>
     <button id="btnImportar">Importar JSON</button>
+    <button id="btnInstalar">Instalar no Android</button>
     <input type="file" id="arquivo" accept=".json,application/json" hidden>
   </div>
 </main>
@@ -511,6 +515,21 @@ $('#arquivo').onchange = e => executar(async () => {
 // Mantém outra aba aberta e a virada do dia atualizadas
 addEventListener('storage', e => { if (e.key === storageService.CHAVE) executar(carregar); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) executar(carregar); });
+
+/* ===================== INSTALAÇÃO (PWA) ===================== */
+let convite = null;
+const btnInstalar = $('#btnInstalar');
+btnInstalar.hidden = matchMedia('(display-mode: standalone)').matches;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); convite = e; btnInstalar.hidden = false; });
+addEventListener('appinstalled', () => { btnInstalar.hidden = true; avisar('Aplicativo instalado.'); });
+btnInstalar.onclick = () => executar(async () => {
+  if (!convite) return avisar('No Chrome do Android, abra o menu ⋮ e toque em "Instalar app" ou "Adicionar à tela inicial".');
+  const atual = convite;
+  convite = null;
+  await atual.prompt();
+});
+if ('serviceWorker' in navigator && location.protocol !== 'file:')
+  navigator.serviceWorker.register('sw.js').catch(e => console.warn('Modo offline indisponível:', e));
 
 irPara(estado.mes);
 if (!storageService.persistente) avisar('Armazenamento bloqueado: os dados serão perdidos ao fechar.');
